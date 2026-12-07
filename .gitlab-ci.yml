@@ -1,0 +1,7 @@
+stages: [test]
+unit-tests:
+  image: node:22-alpine
+  stage: test
+  script:
+    - node --test tests/*.test.js
+    - find shared apps tests -name '*.js' -exec node --check {} \;

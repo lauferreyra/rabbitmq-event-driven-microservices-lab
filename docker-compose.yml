@@ -1,0 +1,158 @@
+name: rabbitmq-event-driven-microservices-lab
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    hostname: rabbitmq
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    ports: ["127.0.0.1:5672:5672", "127.0.0.1:15672:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.121.0
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./infra/otel/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports: ["127.0.0.1:4318:4318"]
+
+  schema-init:
+    image: postgres:16-alpine
+    env_file: [.env]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./infra/db/init.sql:/schema.sql:ro
+    command: ["psql", "-h", "postgres", "-U", "${POSTGRES_USER}", "-d", "${POSTGRES_DB}", "-v", "ON_ERROR_STOP=1", "-f", "/schema.sql"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  outbox-relay:
+    build:
+      context: .
+      dockerfile: apps/order-api/Dockerfile
+    command: ["node", "src/relay.js"]
+    env_file: [.env]
+    restart: unless-stopped
+    depends_on:
+      schema-init: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+
+  order-api:
+    build:
+      context: .
+      dockerfile: apps/order-api/Dockerfile
+    env_file: [.env]
+    restart: unless-stopped
+    ports: ["127.0.0.1:${API_PORT}:3000"]
+    depends_on:
+      schema-init: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+      otel-collector: { condition: service_started }
+
+  stock-service:
+    build:
+      context: .
+      dockerfile: apps/stock-service/Dockerfile
+    env_file: [.env]
+    restart: always
+    depends_on:
+      schema-init: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: apps/payment-service/Dockerfile
+    env_file: [.env]
+    restart: always
+    depends_on:
+      schema-init: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+
+  shipping-service:
+    build:
+      context: .
+      dockerfile: apps/shipping-service/Dockerfile
+    env_file: [.env]
+    restart: always
+    depends_on:
+      schema-init: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: apps/notification-service/Dockerfile
+    env_file: [.env]
+    restart: always
+    depends_on:
+      schema-init: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+
+  analytics-service:
+    build:
+      context: .
+      dockerfile: apps/analytics-service/Dockerfile
+    env_file: [.env]
+    restart: always
+    depends_on:
+      schema-init: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+
+  webhook-receiver:
+    build: ./apps/webhook-receiver
+    env_file: [.env]
+    ports: ["127.0.0.1:${WEBHOOK_RECEIVER_PORT}:4000"]
+
+  frontend:
+    build:
+      context: ./apps/frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+    env_file: [.env]
+    ports: ["127.0.0.1:${FRONTEND_PORT}:3000"]
+    depends_on: [order-api]
+
+  prometheus:
+    image: prom/prometheus:v2.53.4
+    command: ["--config.file=/etc/prometheus/prometheus.yml"]
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports: ["127.0.0.1:9090:9090"]
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:${GRAFANA_PORT}:3000"]
+
+volumes:
+  postgres_data:
+  rabbitmq_data:

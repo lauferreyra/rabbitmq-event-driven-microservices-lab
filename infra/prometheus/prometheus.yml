@@ -1,0 +1,39 @@
+global:
+  scrape_interval: 5s
+scrape_configs:
+  - job_name: 'order-api'
+    dns_sd_configs:
+      - names: [order-api]
+        type: A
+        port: 3000
+        refresh_interval: 10s
+  - job_name: 'stock-service'
+    dns_sd_configs:
+      - names: [stock-service]
+        type: A
+        port: 3001
+        refresh_interval: 10s
+  - job_name: 'payment-service'
+    dns_sd_configs:
+      - names: [payment-service]
+        type: A
+        port: 3002
+        refresh_interval: 10s
+  - job_name: 'shipping-service'
+    dns_sd_configs:
+      - names: [shipping-service]
+        type: A
+        port: 3003
+        refresh_interval: 10s
+  - job_name: 'notification-service'
+    dns_sd_configs:
+      - names: [notification-service]
+        type: A
+        port: 3004
+        refresh_interval: 10s
+  - job_name: 'analytics-service'
+    dns_sd_configs:
+      - names: [analytics-service]
+        type: A
+        port: 3005
+        refresh_interval: 10s
